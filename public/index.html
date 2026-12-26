@@ -742,7 +742,7 @@ function trackGame(shared){
       keepalive: true, // let it finish if the page is closing
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        playerId, idSaved: !!savedId, mode: state.mode, dayIdx: state.dayIdx,
+        playerId, idSaved: !!savedId, mode: state.mode, expert: !isCasual(state), dayIdx: state.dayIdx,
         session: state.sessionId || 0, rounds, shared: !!shared,
       }),
     }).then(async (res) => {
