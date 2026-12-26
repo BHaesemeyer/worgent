@@ -577,26 +577,16 @@ for (const L of [3,4,5,6,7]) VALID[L] = new Set(VALID_RAW[L]);
 // Reusable rules content for the welcome screen and the ? side panel
 const RULES_HTML = `
   <div class="rules-section">
-    <h3>The gauntlet</h3>
-    <p>Five word puzzles in order, growing from 3 letters up to 7. Solve each to earn points.</p>
-  </div>
-  <div class="rules-section">
-    <h3>How to guess</h3>
-    <p>Type a real word and press Enter. After each guess the tiles flip to show how close you were:</p>
+    <p>Solve five words, from 3 letters up to 7. Guess as many times as you need.</p>
     <div class="rules-tile-row"><div class="rules-tile green">A</div><span>right letter, right spot</span></div>
     <div class="rules-tile-row"><div class="rules-tile amber">A</div><span>right letter, wrong spot</span></div>
     <div class="rules-tile-row"><div class="rules-tile red">A</div><span>letter not in the word</span></div>
-    <p>No guess limit — keep going until you get it. Invalid words shake and clear automatically so you can keep trying.</p>
   </div>
   <div class="rules-section">
-    <h3>Scoring</h3>
-    <p><b>Casual</b> — no clock. Each round earns up to <b>2000 points</b> for solving in fewer guesses.</p>
-    <p><b>Expert</b> — you're timed. Each round earns up to 1000 points for speed and 1000 for guess count.</p>
-    <p>Points drop quickly at first then slow down, so a few extra guesses still pay off. Game total caps at <b>10000</b>.</p>
+    <p>Fewer guesses earn more points. In Expert mode, speed counts too.</p>
   </div>
   <div class="rules-section">
-    <h3>Daily vs Freeplay</h3>
-    <p><b>Daily</b> — same five words for everyone, fresh at midnight. Builds your streak and stats.</p>
+    <p><b>Daily</b> — same five words for everyone, new at midnight.</p>
     <p><b>Freeplay</b> — random words, unlimited replays. Doesn't affect your stats.</p>
   </div>
 `;
@@ -1468,8 +1458,8 @@ function showWelcome(){
   const toggle = $('expert-toggle');
   const renderExpertHint = () => {
     $('expert-hint').textContent = state.expert
-      ? "On: you're timed, and speed is half your score."
-      : 'Off: no clock, just solve in as few guesses as you can.';
+      ? 'Timed. Speed is half your score.'
+      : 'No clock. Only guesses count.';
   };
   toggle.checked = state.expert;
   renderExpertHint();
