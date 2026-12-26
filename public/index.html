@@ -318,6 +318,10 @@
     font-size:13px;color:var(--brown);margin-top:10px;
     font-variant-numeric:tabular-nums;
   }
+  .tip-link{
+    display:block;width:fit-content;margin:8px auto 0;padding:12px 10px;
+    font-size:13px;color:var(--brown);text-underline-offset:3px;
+  }
   .toast{
     position:fixed;left:50%;top:18%;transform:translateX(-50%);
     background:var(--charcoal);color:var(--cream);
@@ -640,6 +644,9 @@ const STORAGE_KEY_FREEPLAY = 'worgent_freeplay_state_v1';
 const STORAGE_DATE = 'worgent_date_v1';
 const STORAGE_HISTORY = 'worgent_history_v1';
 const STORAGE_MODE = 'worgent_mode_v1';
+// Full URL of the tip page, e.g. 'https://ko-fi.com/<name>'. The tip link on
+// the results screen is hidden while this is empty.
+const TIP_URL = 'https://ko-fi.com/degeneratedesigner';
 // EPOCH and todayDayIndex use UTC midnights so the dayIdx math is
 // timezone- and DST-independent. The server (worker/puzzle.js) maps
 // dayIdx -> 'MM-DD' via Date.UTC(2025,0,1) + dayIdx*86400000, so the
@@ -1527,6 +1534,9 @@ function showResults(){
   const footer = isFreeplay
     ? '<button class="btn" id="newgamebtn">New game →</button>'
     : '<div class="countdown" id="cd"></div>';
+  const tipLink = TIP_URL
+    ? `<a class="tip-link" id="tiplink" href="${TIP_URL}" target="_blank" rel="noopener noreferrer">Enjoying Worgent? Leave a tip ☕</a>`
+    : '';
   card.innerHTML = `
     <h2>${heading}</h2>
     <table class="results-table">
@@ -1540,6 +1550,7 @@ function showResults(){
     ${isFreeplay ? '' : '<button class="btn secondary" id="viewstatsbtn">View stats</button>'}
     ${isFreeplay ? '' : '<button class="btn secondary" id="tryfreeplaybtn">Play Freeplay →</button>'}
     ${footer}
+    ${tipLink}
   `;
   overlay.appendChild(card);
   overlay.classList.add('show');
