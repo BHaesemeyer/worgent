@@ -1458,8 +1458,8 @@ function showWelcome(){
   const toggle = $('expert-toggle');
   const renderExpertHint = () => {
     $('expert-hint').textContent = state.expert
-      ? 'Timed. Speed is half your score.'
-      : 'No clock. Only guesses count.';
+      ? 'On: timed, speed is half your score'
+      : 'Off: no clock, only guesses count';
   };
   toggle.checked = state.expert;
   renderExpertHint();
