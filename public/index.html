@@ -577,6 +577,9 @@ const RULES_HTML = `
     <p><b>Daily</b> — same five words for everyone, fresh at midnight. Builds your streak and stats.</p>
     <p><b>Freeplay</b> — random words, unlimited replays. Doesn't affect your stats.</p>
   </div>
+  <div class="rules-section">
+    <p>We count how games go using a random ID, never your name. <a href="/privacy" target="_blank" rel="noopener" style="color:inherit">Privacy and opt-out</a></p>
+  </div>
 `;
 
 const ROUND_LENGTHS = [3, 4, 5, 6, 7];
@@ -628,6 +631,7 @@ const STORAGE_DATE = 'worgent_date_v1';
 const STORAGE_HISTORY = 'worgent_history_v1';
 const STORAGE_MODE = 'worgent_mode_v1';
 const STORAGE_PLAYER = 'worgent_player_v1';
+const STORAGE_TRACKING_OFF = 'worgent_tracking_off_v1'; // set on /privacy
 // EPOCH and todayDayIndex use UTC midnights so the dayIdx math is
 // timezone- and DST-independent. The server (worker/puzzle.js) maps
 // dayIdx -> 'MM-DD' via Date.UTC(2025,0,1) + dayIdx*86400000, so the
@@ -684,7 +688,8 @@ async function fetchFreeplayWords(){
 // Sends a snapshot of the current game to /api/track (worker/stats.js) when
 // a round starts, when the last round ends, when the result is shared, and
 // when the page is hidden with a round result not sent yet. The player id
-// is random and says nothing about the person. Tracking must never get in
+// is random and says nothing about the person. Players can opt out on
+// /privacy; keep that page in step with what is sent here. Tracking must never get in
 // the way of the game, so every failure is swallowed.
 let trackPending = false;
 function getPlayerId(){
@@ -699,6 +704,7 @@ function getPlayerId(){
 function trackGame(shared){
   try {
     trackPending = false;
+    if (localStorage.getItem(STORAGE_TRACKING_OFF)) return;
     const rounds = [];
     for (const r of state.rounds){
       const started = r.status === 'pending';

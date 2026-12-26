@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#F5EAD2">
+<title>Privacy — Worgent</title>
+<style>
+  body{margin:0;background:#F5EAD2;color:#2E2B27;font:16px/1.55 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif}
+  main{max-width:560px;margin:0 auto;padding:28px 20px 48px}
+  h1{color:#4A2C1A;font-size:28px;margin:12px 0 4px}
+  h2{color:#4A2C1A;font-size:18px;margin:26px 0 6px}
+  p,ul{margin:0 0 10px}ul{padding-left:22px}
+  a{color:#4A2C1A}
+  .choice{display:flex;gap:10px;align-items:flex-start;background:#fff;border:2px solid #D4B080;padding:14px;margin:12px 0;cursor:pointer}
+  .choice input{width:20px;height:20px;margin:2px 0 0;flex:none;accent-color:#4A2C1A}
+</style>
+</head>
+<body>
+<main>
+  <a href="/">← Back to Worgent</a>
+  <h1>Privacy</h1>
+  <p>Last updated December 26, 2026</p>
+  <p>Worgent has no accounts and never asks for your name or email. It does count how games go, so we can see how many people play and which rounds are too hard.</p>
+
+  <h2>What we record</h2>
+  <p>When you start a game, your browser makes up a random player ID. As you play, it sends us that ID along with:</p>
+  <ul>
+    <li>the puzzle day, and whether it was Daily or Freeplay</li>
+    <li>the rounds you reached, and whether you solved or forfeited them</li>
+    <li>your time, number of guesses and score for each round</li>
+    <li>whether you shared your result</li>
+  </ul>
+  <p>These records don't include your name, your IP address or the words you guessed. We don't use them for advertising or sell them. They have no fixed deletion date, so we can compare results over time.</p>
+
+  <h2>What stays in your browser</h2>
+  <p>Your browser's storage holds the player ID, your game in progress, your stats and your settings. Clearing this site's data in your browser removes all of it, including your streak.</p>
+
+  <h2>Who handles the data</h2>
+  <p>Worgent runs on Cloudflare, which hosts the site and stores the game records. Like any web host, Cloudflare processes your IP address to deliver the page. See <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare's privacy policy</a>.</p>
+
+  <h2>Your choice</h2>
+  <p>You can turn game counting off in this browser. The game works the same either way. Turning it off also deletes your player ID here. Games already recorded stay in our totals.</p>
+  <label class="choice"><input type="checkbox" id="count"><span id="count-label">Count my games in Worgent's stats</span></label>
+  <p id="status" role="status"></p>
+</main>
+<script>
+// Keys are shared with public/index.html.
+const STORAGE_PLAYER = 'worgent_player_v1';
+const STORAGE_TRACKING_OFF = 'worgent_tracking_off_v1';
+const box = document.getElementById('count');
+const status = document.getElementById('status');
+try {
+  box.checked = !localStorage.getItem(STORAGE_TRACKING_OFF);
+} catch(e){
+  box.disabled = true;
+  status.textContent = 'Your browser is blocking storage, so your games are not counted.';
+}
+box.addEventListener('change', () => {
+  try {
+    if (box.checked){
+      localStorage.removeItem(STORAGE_TRACKING_OFF);
+    } else {
+      localStorage.setItem(STORAGE_TRACKING_OFF, '1');
+      localStorage.removeItem(STORAGE_PLAYER);
+    }
+    status.textContent = box.checked ? 'Saved. Your games will be counted.' : 'Saved. Your games will not be counted.';
+  } catch(e){
+    box.checked = !box.checked;
+    status.textContent = 'That could not be saved in this browser.';
+  }
+});
+</script>
+</body>
+</html>
