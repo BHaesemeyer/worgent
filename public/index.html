@@ -630,8 +630,6 @@ const STORAGE_KEY_FREEPLAY = 'worgent_freeplay_state_v1';
 const STORAGE_DATE = 'worgent_date_v1';
 const STORAGE_HISTORY = 'worgent_history_v1';
 const STORAGE_MODE = 'worgent_mode_v1';
-const STORAGE_PLAYER = 'worgent_player_v1';
-const STORAGE_TRACKING_OFF = 'worgent_tracking_off_v1'; // set on /privacy
 // EPOCH and todayDayIndex use UTC midnights so the dayIdx math is
 // timezone- and DST-independent. The server (worker/puzzle.js) maps
 // dayIdx -> 'MM-DD' via Date.UTC(2025,0,1) + dayIdx*86400000, so the
@@ -691,6 +689,8 @@ async function fetchFreeplayWords(){
 // is random and says nothing about the person. Players can opt out on
 // /privacy; keep that page in step with what is sent here. Tracking must never get in
 // the way of the game, so every failure is swallowed.
+const STORAGE_PLAYER = 'worgent_player_v1';
+const STORAGE_TRACKING_OFF = 'worgent_tracking_off_v1'; // set on /privacy
 let trackPending = false;
 function getPlayerId(){
   let id = localStorage.getItem(STORAGE_PLAYER);
