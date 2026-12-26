@@ -48,6 +48,9 @@ test("daily game: play, forfeit a round, finish and share", async ({ page }) => 
   await guess(page, wrong);
   const tiles = page.locator("#board .row").first().locator(".tile");
   for (let i = 0; i < 3; i++) await expect(tiles.nth(i)).toHaveClass(/green|amber|red/);
+  // Typing is ignored until the reveal ends, which is when the keys get colored.
+  const key = page.locator("#keyboard").getByRole("button", { name: wrong[0], exact: true });
+  await expect(key).toHaveClass(/green|amber|red/);
   await solve(page, DAILY_ANSWERS[0]);
   await page.getByRole("button", { name: /Next round/ }).click();
 
