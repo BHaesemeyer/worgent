@@ -122,10 +122,22 @@ test("freeplay game: play, finish, share and start again", async ({ page }) => {
   await expect.poll(() => shared(page)).toHaveLength(1);
   expect((await shared(page))[0]).toMatch(/^Worgent Freeplay — \d+ of 10000\n/);
 
+  // A new game waits on a short start card, with the clock at zero.
   await page.getByRole("button", { name: /New game/ }).click();
+  await expect(page.locator("#overlay h2")).toHaveText("New freeplay game");
+  await page.clock.fastForward(5_000);
+  await expect(page.locator("#timer")).toHaveText("0:00");
+
+  // It still waits after a reload, and the rules are one tap away.
+  await page.reload();
+  await expect(page.locator("#overlay h2")).toHaveText("New freeplay game");
+  await page.getByRole("button", { name: "How to play" }).click();
+  await expect(page.locator("#overlay h2")).toHaveText("How to play");
+  await page.getByRole("button", { name: /Start freeplay/ }).click();
+  await expect(page.locator("#overlay")).toBeHidden();
   await expect(page.locator("#roundlbl")).toHaveText("Round 1 — 3 letters");
-  await expect(page.locator("#board .tile")).toHaveCount(3);
-  await expect(page.locator("#board .tile.filled")).toHaveCount(0);
+  await page.clock.fastForward(5_000);
+  await expect(page.locator("#timer")).toHaveText(/^0:0[5-9]$/);
 });
 
 test("sharing copies the result when there is no share sheet", async ({ page, context }) => {
@@ -145,6 +157,32 @@ test("sharing copies the result when there is no share sheet", async ({ page, co
   await expect(page.locator("#toast")).toHaveText("Copied!");
   const text = await page.evaluate(() => navigator.clipboard.readText());
   expect(text).toContain("Worgent · Mar 3, 2026 — 5000 of 10000");
+});
+
+test("freeplay from the daily results: retry when offline, start with Enter", async ({ page }) => {
+  await page.addInitScript(() => {
+    const rounds = [3, 4, 5, 6, 7].map((length) => ({
+      length, guesses: [], wrong: 0, secs: 10, score: 1000, status: "won",
+    }));
+    const state = { mode: "daily", dayIdx: 426, round: 5, words: Array(5).fill("X"), rounds, finished: true };
+    localStorage.setItem("worgent_date_v1", "426");
+    localStorage.setItem("worgent_state_v1", JSON.stringify(state));
+  });
+  await page.goto("/");
+  const play = page.getByRole("button", { name: /Play Freeplay/ });
+
+  await page.route("**/api/freeplay/words", (route) => route.abort());
+  await play.click();
+  await expect(page.locator("#toast")).toContainText("Try again");
+  await expect(play).toBeEnabled();
+  await page.unroute("**/api/freeplay/words");
+
+  await play.click();
+  await expect(page.locator("#overlay h2")).toHaveText("New freeplay game");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#overlay")).toBeHidden();
+  await page.keyboard.press("c");
+  await expect(page.locator("#board .tile.filled")).toHaveText(["C"]);
 });
 
 test("every possible answer is accepted as a guess", async ({ page }) => {
