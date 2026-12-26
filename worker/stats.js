@@ -31,6 +31,13 @@ const DAY_MS = 86400000;
 const MAX_BODY_CHARS = 2000;
 const CACHE_SECS = 300;
 const RANGES = [7, 30, 90];
+// Casual counts guesses double and ignores time, so its scores can't be
+// averaged with Expert's: "all" shows no scores.
+const STYLES = {
+  all: { label: "All", expert: null },
+  casual: { label: "Casual", expert: 0 },
+  expert: { label: "Expert", expert: 1 },
+};
 // EEA countries outside the EU, where the same consent rule applies.
 const EEA_NON_EU = ["IS", "LI", "NO"];
 const PLAYERS = "count(DISTINCT CASE WHEN player_id NOT LIKE 'anon-%' THEN player_id END) AS players";
@@ -44,28 +51,44 @@ const SCHEMA = `CREATE TABLE IF NOT EXISTS games (
   progress INTEGER NOT NULL,
   rounds TEXT NOT NULL,
   shared INTEGER NOT NULL,
+  expert INTEGER,
   PRIMARY KEY (site, mode, day_idx, player_id, session)
 ) WITHOUT ROWID`;
 
 // progress = 2 per finished round, +1 for a round in play, so it only ever
 // grows. rounds = JSON [[status, secs, guesses, score], ...] for the rounds
-// reached, status being "won", "forfeited" or "started".
+// reached, status being "won", "forfeited" or "started". expert = 1 for
+// Expert, 0 for Casual, NULL for games from before it was recorded.
 const UPSERT = `INSERT INTO games
-  (site, mode, day_idx, player_id, session, progress, rounds, shared)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  (site, mode, day_idx, player_id, session, progress, rounds, shared, expert)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT DO UPDATE SET
     progress = excluded.progress,
     rounds = excluded.rounds,
-    shared = max(shared, excluded.shared)
+    shared = max(shared, excluded.shared),
+    expert = coalesce(excluded.expert, expert)
   WHERE excluded.progress > progress
     OR (excluded.progress = progress AND excluded.shared > shared)`;
+
+async function createSchema(db) {
+  await db.prepare(SCHEMA).run();
+  const hasExpert = "SELECT 1 FROM pragma_table_info('games') WHERE name = 'expert'";
+  if (await db.prepare(hasExpert).first()) return;
+  // The table predates the expert column.
+  try {
+    await db.prepare("ALTER TABLE games ADD COLUMN expert INTEGER").run();
+  } catch (e) {
+    // Another isolate may have added it first.
+    if (!(await db.prepare(hasExpert).first())) throw e;
+  }
+}
 
 // Create the table on first use, once per isolate, so deploying needs no
 // separate migration step.
 let schemaReady = null;
 function ensureSchema(db) {
   if (!schemaReady) {
-    schemaReady = db.prepare(SCHEMA).run().catch((e) => {
+    schemaReady = createSchema(db).catch((e) => {
       schemaReady = null;
       throw e;
     });
@@ -98,7 +121,7 @@ function todayDayIndex() {
 // Validate a client snapshot. Returns the row to store, or null.
 export function parseSnapshot(body) {
   if (!body || typeof body !== "object") return null;
-  const { playerId, mode, dayIdx, session, rounds, shared } = body;
+  const { playerId, mode, dayIdx, session, rounds, shared, expert } = body;
   if (typeof playerId !== "string" || !/^[0-9a-f-]{16,36}$/.test(playerId)) return null;
   if (mode !== "daily" && mode !== "freeplay") return null;
   // +1: players ahead of UTC reach the next puzzle first.
@@ -126,6 +149,7 @@ export function parseSnapshot(body) {
     progress,
     rounds: JSON.stringify(clean),
     shared: shared === true ? 1 : 0,
+    expert: typeof expert === "boolean" ? Number(expert) : null,
   };
 }
 
@@ -157,7 +181,7 @@ export async function handleTrack(request, env, ctx) {
     ctx.waitUntil(
       ensureSchema(env.DB)
         .then(() => env.DB.prepare(UPSERT)
-          .bind(siteFor(url), g.mode, g.dayIdx, g.playerId, g.session, g.progress, g.rounds, g.shared)
+          .bind(siteFor(url), g.mode, g.dayIdx, g.playerId, g.session, g.progress, g.rounds, g.shared, g.expert)
           .run())
         .catch((e) => console.error("track failed", e))
     );
@@ -188,7 +212,7 @@ async function passwordMatches(request, key) {
   return diff === 0;
 }
 
-const FILTER = "site = ? AND mode = ? AND day_idx BETWEEN ? AND ?";
+const FILTER = "site = ?1 AND mode = ?2 AND day_idx BETWEEN ?3 AND ?4 AND (?5 IS NULL OR expert = ?5)";
 const ROUND_INDEXES = [...Array(ROUND_COUNT).keys()];
 
 function perDaySql() {
@@ -211,6 +235,7 @@ function perDaySql() {
   );
   return `SELECT day_idx, ${PLAYERS}, count(*) AS games,
       sum(${finished}) AS finished, sum(shared) AS shared,
+      coalesce(sum(expert = 1), 0) AS expert, coalesce(sum(expert = 0), 0) AS casual,
       sum(instr(rounds, 'forfeited') > 0) AS forfeited,
       sum(CASE WHEN ${finished} THEN total ELSE 0 END) AS score,
       ${[...cols, ...buckets].join(",\n      ")}
@@ -218,11 +243,11 @@ function perDaySql() {
     GROUP BY day_idx ORDER BY day_idx DESC`;
 }
 
-async function loadStats(db, site, mode, days) {
+async function loadStats(db, site, mode, days, style) {
   await ensureSchema(db);
   const today = todayDayIndex();
   // +1 again covers players already on tomorrow's puzzle.
-  const args = [site, mode, today - days + 1, today + 1];
+  const args = [site, mode, today - days + 1, today + 1, STYLES[style].expert];
   const [perDay, unique] = await db.batch([
     db.prepare(perDaySql()).bind(...args),
     db.prepare(`SELECT ${PLAYERS} FROM games WHERE ${FILTER}`).bind(...args),
@@ -252,7 +277,7 @@ function dateLabel(dayIdx) {
   });
 }
 
-function renderRounds(t) {
+function renderRounds(t, showScores) {
   const max = Math.max(1, t.r0_started || 0);
   const bars = [];
   const table = [];
@@ -268,12 +293,12 @@ function renderRounds(t) {
         `<i class="seg ${cls}" style="width:${(100 * n) / max}%" tabindex="0" role="img" data-tip="${name}: ${num(n)} ${label.toLowerCase()} (${pct(n, started)})" aria-label="${name}: ${num(n)} ${label.toLowerCase()} (${pct(n, started)})"></i>`)
       .join("");
     bars.push(`<div class="hbar"><span>${name}</span><div class="track">${segments}</div><b>${num(started)}</b></div>`);
-    table.push(`<tr><th scope="row">${name} <small>${i + 3} letters</small></th><td>${num(started)}</td><td>${num(won)}</td><td>${num(forfeited)}</td><td>${num(left)}</td><td>${won ? clock(t[`r${i}_secs`] / won) : "–"}</td><td>${avg(t[`r${i}_guesses`], won, 1)}</td><td>${avg(t[`r${i}_score`], won)}</td></tr>`);
+    table.push(`<tr><th scope="row">${name} <small>${i + 3} letters</small></th><td>${num(started)}</td><td>${num(won)}</td><td>${num(forfeited)}</td><td>${num(left)}</td><td>${won ? clock(t[`r${i}_secs`] / won) : "–"}</td><td>${avg(t[`r${i}_guesses`], won, 1)}</td>${showScores ? `<td>${avg(t[`r${i}_score`], won)}</td>` : ""}</tr>`);
   }
   return `<section><h2>Games reaching each round</h2>
     <p class="legend"><span><i class="won"></i>Solved</span><span><i class="forfeited"></i>Forfeited</span><span><i class="left"></i>Not finished</span></p>
     ${bars.join("")}
-    <div class="scroll"><table><thead><tr><th scope="col">Round</th><th scope="col">Played</th><th scope="col">Solved</th><th scope="col">Forfeited</th><th scope="col">Not finished</th><th scope="col">Avg time</th><th scope="col">Avg guesses</th><th scope="col">Avg score</th></tr></thead><tbody>${table.join("")}</tbody></table></div>
+    <div class="scroll"><table><thead><tr><th scope="col">Round</th><th scope="col">Played</th><th scope="col">Solved</th><th scope="col">Forfeited</th><th scope="col">Not finished</th><th scope="col">Avg time</th><th scope="col">Avg guesses</th>${showScores ? '<th scope="col">Avg score</th>' : ""}</tr></thead><tbody>${table.join("")}</tbody></table></div>
     <p class="note">Averages cover solved rounds. Each time counts as at most ${TIME_CAP_SECS / 60} minutes, because the clock keeps running in a tab left open. "Not finished" includes people still playing.</p></section>`;
 }
 
@@ -288,10 +313,10 @@ function renderScores(t) {
   return `<section><h2>Final scores of finished games</h2><div class="cols">${cols.join("")}</div></section>`;
 }
 
-function renderDays(rows) {
+function renderDays(rows, showScores) {
   const body = rows.map((r) =>
-    `<tr><th scope="row">${dateLabel(r.day_idx)}</th><td>${num(r.players)}</td><td>${num(r.games)}</td><td>${num(r.finished)}</td><td>${num(r.forfeited)}</td><td>${num(r.shared)}</td><td>${avg(r.score, r.finished)}</td></tr>`);
-  return `<section><h2>By puzzle day</h2><div class="scroll"><table><thead><tr><th scope="col">Day</th><th scope="col">Players</th><th scope="col">Games</th><th scope="col">Finished</th><th scope="col">With a forfeit</th><th scope="col">Shared</th><th scope="col">Avg score</th></tr></thead><tbody>${body.join("")}</tbody></table></div></section>`;
+    `<tr><th scope="row">${dateLabel(r.day_idx)}</th><td>${num(r.players)}</td><td>${num(r.games)}</td><td>${num(r.finished)}</td><td>${num(r.forfeited)}</td><td>${num(r.shared)}</td>${showScores ? `<td>${avg(r.score, r.finished)}</td>` : ""}</tr>`);
+  return `<section><h2>By puzzle day</h2><div class="scroll"><table><thead><tr><th scope="col">Day</th><th scope="col">Players</th><th scope="col">Games</th><th scope="col">Finished</th><th scope="col">With a forfeit</th><th scope="col">Shared</th>${showScores ? '<th scope="col">Avg score</th>' : ""}</tr></thead><tbody>${body.join("")}</tbody></table></div></section>`;
 }
 
 const CSS = `
@@ -343,9 +368,10 @@ document.addEventListener('focusin', show);
 document.addEventListener('focusout', () => { tip.hidden = true; });
 `;
 
-function renderPage(mode, days, { rows, totals: t }) {
-  const link = (m, d, label, current) =>
-    `<a href="/stats?mode=${m}&amp;days=${d}"${current ? ' aria-current="page"' : ""}>${label}</a>`;
+function renderPage(mode, days, style, { rows, totals: t }) {
+  const showScores = style !== "all";
+  const link = (m, d, s, label, current) =>
+    `<a href="/stats?mode=${m}&amp;days=${d}&amp;style=${s}"${current ? ' aria-current="page"' : ""}>${label}</a>`;
   const tile = (label, value, sub) =>
     `<div class="tile"><span>${label}</span><b>${value}</b><small>${sub}</small></div>`;
   const body = t.games
@@ -354,13 +380,17 @@ function renderPage(mode, days, { rows, totals: t }) {
         ${tile("Finished all 5 rounds", pct(t.finished, t.games), `${num(t.finished)} games`)}
         ${tile("Used a forfeit", pct(t.forfeited, t.games), `${num(t.forfeited)} games`)}
         ${tile("Shared", pct(t.shared, t.finished), `${num(t.shared)} of ${num(t.finished)} finished`)}
-        ${tile("Average score", avg(t.score, t.finished), "finished games, of 10,000")}
-      </div>${renderRounds(t)}${renderScores(t)}${renderDays(rows)}`
+        ${showScores
+          ? tile("Average score", avg(t.score, t.finished), "finished games, of 10,000")
+          : tile("Played Expert", pct(t.expert, t.expert + t.casual), `${num(t.expert)} Expert, ${num(t.casual)} Casual`)}
+      </div>${renderRounds(t, showScores)}${showScores ? renderScores(t) : ""}${renderDays(rows, showScores)}
+      ${showScores ? "" : '<p class="note">Casual and Expert score differently, so pick one above to see scores. Games from before the choice was recorded appear only under All.</p>'}`
     : "<section>No games recorded in this range yet.</section>";
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Worgent stats</title><style>${CSS}</style></head><body><main>
     <h1>Worgent stats</h1>
-    <nav><div>${RANGES.map((d) => link(mode, d, `${d} days`, d === days)).join("")}</div>
-    <div>${link("daily", days, "Daily", mode === "daily")}${link("freeplay", days, "Freeplay", mode === "freeplay")}</div></nav>
+    <nav><div>${RANGES.map((d) => link(mode, d, style, `${d} days`, d === days)).join("")}</div>
+    <div>${link("daily", days, style, "Daily", mode === "daily")}${link("freeplay", days, style, "Freeplay", mode === "freeplay")}</div>
+    <div>${Object.entries(STYLES).map(([s, { label }]) => link(mode, days, s, label, s === style)).join("")}</div></nav>
     ${body}
     <p class="note">Updates every ${CACHE_SECS / 60} minutes. A player is one browser, so someone who plays on two devices counts twice. No player ID is saved in the EU, so those games count as games but not as players, and one reopened partway shows as not finished.</p>
   </main><div id="tip" hidden></div><script>${TIP_JS}</script></body></html>`;
@@ -380,15 +410,18 @@ export async function handleStats(request, env, ctx) {
   const asked = Number(url.searchParams.get("days"));
   const days = RANGES.includes(asked) ? asked : 30;
 
+  const askedStyle = url.searchParams.get("style");
+  const style = Object.hasOwn(STYLES, askedStyle) ? askedStyle : "all";
+
   // Cached under an internal path, which the router never serves, so the
   // copy is only reachable through the password check above.
-  const cacheKey = new Request(`${url.origin}/api/internal/stats-cache/${mode}/${days}`);
+  const cacheKey = new Request(`${url.origin}/api/internal/stats-cache/${mode}/${days}/${style}`);
   let html;
   const hit = await caches.default.match(cacheKey);
   if (hit) {
     html = await hit.text();
   } else {
-    html = renderPage(mode, days, await loadStats(env.DB, siteFor(url), mode, days));
+    html = renderPage(mode, days, style, await loadStats(env.DB, siteFor(url), mode, days, style));
     ctx.waitUntil(caches.default.put(cacheKey, new Response(html, {
       headers: { "cache-control": `max-age=${CACHE_SECS}` },
     })));
