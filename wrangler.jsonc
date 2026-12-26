@@ -39,5 +39,10 @@
     // Bind the static assets to env.ASSETS so the Worker can fall
     // through to them with `env.ASSETS.fetch(request)`.
     "binding": "ASSETS"
-  }
+  },
+
+  // Usage tracking (worker/stats.js). There is no database_id on purpose:
+  // the first deploy creates the database and links it, and later deploys
+  // reuse it. Preview deployments share it, so rows record their hostname.
+  "d1_databases": [{ "binding": "DB", "database_name": "worgent-stats" }]
 }

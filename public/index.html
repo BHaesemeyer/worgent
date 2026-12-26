@@ -533,7 +533,7 @@
     <button id="rulesbtn" aria-label="How to play" title="How to play">?</button>
     <button id="statsbtn" aria-label="View stats" title="Stats">📊</button>
     <h1 class="logo">Worgent</h1>
-    <p class="tagline">five words · one day · one shot <span style="opacity:.4;font-size:9px">v1.26</span></p>
+    <p class="tagline">five words · one day · one shot <span style="opacity:.4;font-size:9px">v1.27</span></p>
     <div class="mode-toggle" role="tablist" aria-label="Game mode">
       <button class="mode-pill active" id="mode-daily" role="tab" aria-selected="true">Daily</button>
       <button class="mode-pill" id="mode-freeplay" role="tab" aria-selected="false">Freeplay</button>
@@ -592,6 +592,9 @@ const RULES_HTML = `
   <div class="rules-section">
     <p><b>Daily</b> — same five words for everyone, new at midnight.</p>
     <p><b>Freeplay</b> — random words, unlimited replays. Doesn't affect your stats.</p>
+  </div>
+  <div class="rules-section">
+    <p>We count how games go using a random ID, never your name. <a href="/privacy" target="_blank" rel="noopener" style="color:inherit">Privacy and opt-out</a></p>
   </div>
 `;
 
@@ -697,6 +700,66 @@ async function fetchReveal(dayIdx, roundIndex){
 async function fetchFreeplayWords(){
   const data = await postJson('/api/freeplay/words');
   return data.words;
+}
+
+// --- Usage tracking ----------------------------------------------------
+// Sends a snapshot of the current game to /api/track (worker/stats.js) when
+// a round starts, when the last round ends, when the result is shared, and
+// when the page is hidden with a round result not sent yet. The player id
+// is random and says nothing about the person. Players can opt out on
+// /privacy; keep that page in step with what is sent here. Tracking must never get in
+// the way of the game, so every failure is swallowed.
+const STORAGE_PLAYER = 'worgent_player_v1';
+const STORAGE_TRACKING_OFF = 'worgent_tracking_off_v1'; // set on /privacy
+//
+// The player id is saved only once the server says it may be, which it never
+// does for players in the EU. Until then each game uses its own id, kept in
+// memory only, so a game resumed after a reload is no longer tracked.
+let trackPending = false;
+const pageGameIds = {};
+function gameKey(){ return state.mode + ':' + (state.sessionId || state.dayIdx); }
+function newGameId(){
+  pageGameIds[gameKey()] = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    b => b.toString(16).padStart(2, '0')).join('');
+}
+function trackGame(shared){
+  try {
+    trackPending = false;
+    if (localStorage.getItem(STORAGE_TRACKING_OFF)) return;
+    const savedId = localStorage.getItem(STORAGE_PLAYER);
+    const playerId = savedId || pageGameIds[gameKey()];
+    if (!playerId) return;
+    const rounds = [];
+    for (const r of state.rounds){
+      const started = r.status === 'pending';
+      // 'timeout' only exists in very old saves; it also scored 0.
+      const status = started ? 'started' : r.status === 'timeout' ? 'forfeited' : r.status;
+      rounds.push([status, r.secs, r.guesses.length, r.score]);
+      if (started) break;
+    }
+    fetch('/api/track', {
+      method: 'POST',
+      keepalive: true, // let it finish if the page is closing
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        playerId, idSaved: !!savedId, mode: state.mode, dayIdx: state.dayIdx,
+        session: state.sessionId || 0, rounds, shared: !!shared,
+      }),
+    }).then(async (res) => {
+      if (!res.ok) return;
+      const { saveId } = await res.json();
+      if (!saveId) localStorage.removeItem(STORAGE_PLAYER);
+      else if (!localStorage.getItem(STORAGE_PLAYER) && !localStorage.getItem(STORAGE_TRACKING_OFF)){
+        localStorage.setItem(STORAGE_PLAYER, playerId);
+      }
+    }).catch(() => {});
+  } catch(e){}
+}
+// A round just ended. The next round's start reports it, unless this was the
+// last round or the player leaves first (see bindVisibilityHandlers).
+function trackRoundEnd(){
+  trackPending = true;
+  if (state.rounds.every(r => r.status !== 'pending')) trackGame();
 }
 
 let state = null;
@@ -1076,6 +1139,7 @@ function startTimer(){
   }
   updateTimer();
   timerInterval = setInterval(updateTimer, 250);
+  trackGame();
 }
 function stopTimer(){ clearInterval(timerInterval); timerInterval = null; }
 function updateTimer(){
@@ -1199,6 +1263,7 @@ async function doForfeit(){
   r.guessScore = 0;
   r.score = 0;
   saveState();
+  trackRoundEnd();
 
   // Show the flag row on the board so the brief pause before the
   // round-complete card looks intentional rather than blank.
@@ -1342,6 +1407,7 @@ async function submitGuess(word){
       // For freeplay, it was set from state.words.
       announce('Correct! ' + (answer || word));
       saveState();
+      trackRoundEnd();
       setTimeout(() => showRoundComplete(), 800);
     } else {
       announce('Guess ' + word + ' — ' + marks.join(', '));
@@ -1490,6 +1556,7 @@ function showWelcome(){
     // Reset the timer baseline so the elapsed counter starts fresh from this click
     roundStartMs = 0;
     state.rounds[state.round].secs = 0;
+    newGameId();
     startTimer();
   });
 }
@@ -1618,21 +1685,27 @@ function buildShareText(total){
 
 async function doShare(total){
   const text = buildShareText(total);
+  let cancelled = false;
   try {
     if (navigator.share){
       // The URL is already included in `text`; passing it separately caused
       // it to appear twice on platforms that render both fields.
       await navigator.share({ text, title: 'Worgent' });
+      trackGame(true);
       return;
     }
-  } catch(e){}
+  } catch(e){
+    // Closing the share sheet still copies below, but isn't a share.
+    cancelled = e.name === 'AbortError';
+  }
   try {
     await navigator.clipboard.writeText(text);
     toast('Copied!');
+    if (!cancelled) trackGame(true);
   } catch(e){
     const ta = document.createElement('textarea');
     ta.value = text; document.body.appendChild(ta); ta.select();
-    try { document.execCommand('copy'); toast('Copied!'); } catch(e2){ toast('Copy failed'); }
+    try { document.execCommand('copy'); toast('Copied!'); if (!cancelled) trackGame(true); } catch(e2){ toast('Copy failed'); }
     document.body.removeChild(ta);
   }
 }
@@ -1781,6 +1854,7 @@ async function startNewFreeplay(){
   // freshState is async — it fetches a fresh set of freeplay words
   // from the server before returning.
   state = await freshState('freeplay');
+  newGameId(); // the Welcome card, which also does this, may be skipped
   saveState();
   inputLocked = false;
   currentGuess = '';
@@ -1932,7 +2006,10 @@ function bindPhysicalKeyboard(){
 function bindVisibilityHandlers(){
   window.addEventListener('beforeunload', () => { try { saveState(); } catch(e){} });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') { try { saveState(); } catch(e){} }
+    if (document.visibilityState === 'hidden') {
+      try { saveState(); } catch(e){}
+      if (trackPending) trackGame();
+    }
   });
 }
 
