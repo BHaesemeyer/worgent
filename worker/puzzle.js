@@ -32,7 +32,7 @@ import { ANSWERS } from "./words.js";
 // people. Those are deleted entirely from ANSWERS and VALID instead of
 // left typeable, so they shouldn't appear here. If a slur shows up,
 // remove it from the wordlists rather than adding it to this set.
-const BLOCKED_ANSWERS = new Set([
+export const BLOCKED_ANSWERS = new Set([
   // 4-letter
   "aids", "bomb", "cock", "crap", "fart", "hump", "jerk",
   "lust", "pimp", "porn", "puke", "shag", "slay", "snog",
@@ -50,7 +50,7 @@ const BLOCKED_ANSWERS = new Set([
 
 // Themed-day overrides: each entry is 'MM-DD' -> [3, 4, 5, 6, 7] letter words.
 // Kept in sync with the original list previously embedded in index.html.
-const HOLIDAYS = {
+export const HOLIDAYS = {
   "01-01": ["end", "bash", "party", "cheers", "goodbye"],
   "02-02": ["den", "snow", "wakes", "rodent", "prophet"],
   "02-14": ["hug", "love", "heart", "cupids", "romance"],
@@ -65,8 +65,8 @@ const HOLIDAYS = {
   "09-19": ["arr", "grog", "pearl", "parrot", "pirates"],
   "10-31": ["boo", "bats", "witch", "spider", "pumpkin"],
   "11-11": ["war", "flag", "honor", "heroes", "respect"],
-  "12-21": ["eve", "dark", "winter", "solway", "solstice"],
-  "12-24": ["eve", "tree", "jolly", "sleigh", "carolers"],
+  "12-21": ["eve", "dark", "night", "winter", "longest"],
+  "12-24": ["eve", "tree", "jolly", "sleigh", "caroler"],
   "12-25": ["elf", "tree", "carol", "sleigh", "present"],
   "12-31": ["eve", "kiss", "toast", "cheers", "newyear"],
 };
