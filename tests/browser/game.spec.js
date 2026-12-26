@@ -36,8 +36,9 @@ async function solve(page, word) {
 
 const shared = (page) => page.evaluate(() => window.__shared);
 
-test("daily game: play, forfeit a round, finish and share", async ({ page }) => {
+test("expert daily game: play, forfeit a round, finish and share", async ({ page }) => {
   await page.goto("/");
+  await page.getByRole("switch", { name: "Expert mode" }).check();
   await page.getByRole("button", { name: /Start today's puzzle/ }).click();
 
   // Round 1: a word that isn't real is refused, a wrong guess is colored.
@@ -102,8 +103,89 @@ test("daily game: play, forfeit a round, finish and share", async ({ page }) => 
   await expect(page.locator("#totalscore")).toHaveText(`${total}/10000`);
 });
 
+test("casual daily game: the default, with no clock and double guess points", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("switch", { name: "Expert mode" })).not.toBeChecked();
+  await page.getByRole("button", { name: /Start today's puzzle/ }).click();
+
+  // Two guesses, slowly: 1000 * e^(-1/4) = 779, doubled. Time costs nothing.
+  await guess(page, DAILY_ANSWERS[0] === "CAT" ? "DOG" : "CAT");
+  await expect(page.locator("#keyboard .key:is(.green, .amber, .red)").first()).toBeVisible();
+  await page.clock.fastForward(300_000);
+  await expect(page.locator("#timer")).toHaveText("Casual");
+  await solve(page, DAILY_ANSWERS[0]);
+  await expect(page.locator("#rscore")).toHaveText("1558");
+  await expect(page.locator("#overlay .card")).not.toContainText("Time");
+  await page.getByRole("button", { name: /Next round/ }).click();
+
+  // The game stays casual after a reload, and the white flag still works.
+  await page.reload();
+  await expect(page.locator("#timer")).toHaveText("Casual");
+  await page.clock.fastForward(61_000);
+  await page.locator("#flagbtn").click();
+  await page.getByRole("button", { name: "Yes, forfeit" }).click();
+  await page.getByRole("button", { name: /Next round/ }).click();
+  for (const i of [2, 3, 4]) {
+    await solve(page, DAILY_ANSWERS[i]);
+    await page.getByRole("button", { name: i < 4 ? /Next round/ : /See results/ }).click();
+  }
+
+  await expect(page.locator("#overlay h2")).toHaveText("Worgent Casual · Mar 3, 2026");
+  await expect(page.locator(".results-table th")).toHaveText(["Round", "Guesses", "Score"]);
+  await expect(page.locator("#totalscore")).toHaveText("7558/10000");
+  await page.getByRole("button", { name: "Share result" }).click();
+  await expect.poll(() => shared(page)).toHaveLength(1);
+  expect((await shared(page))[0].split("\n")).toEqual([
+    "Worgent Casual · Mar 3, 2026 — 7558 of 10000",
+    "",
+    "3️⃣ 1558 pts · 2 guess(es)",
+    "4️⃣ 🏳️ · 0 guess(es)",
+    "5️⃣ 2000 pts · 1 guess",
+    "6️⃣ 2000 pts · 1 guess",
+    "7️⃣ 2000 pts · 1 guess",
+    "",
+    "https://worgent.com",
+  ]);
+
+  // Casual rounds count in the stats, but never as a best time.
+  await page.getByRole("button", { name: "View stats" }).click();
+  await expect(page.locator(".perround-table tbody tr").first().locator("td"))
+    .toHaveText(["3", "1", "100%", "—", "1558", "2.0"]);
+});
+
+test("the expert choice is remembered, and doesn't change a game in progress", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /Start today's puzzle/ }).click();
+  await guess(page, DAILY_ANSWERS[0] === "CAT" ? "DOG" : "CAT");
+  await expect(page.locator("#board .row")).toHaveCount(2);
+
+  await page.getByRole("tab", { name: "Freeplay" }).click();
+  await page.getByRole("switch", { name: "Expert mode" }).check();
+  await page.reload();
+  await expect(page.getByRole("switch", { name: "Expert mode" })).toBeChecked();
+  await page.getByRole("button", { name: /Start freeplay/ }).click();
+  await expect(page.locator("#timer")).toHaveText(/^0:\d\d$/);
+
+  await page.getByRole("tab", { name: "Daily" }).click();
+  await expect(page.locator("#timer")).toHaveText("Casual");
+});
+
+test("a timed game saved before casual existed stays timed", async ({ page }) => {
+  await page.addInitScript(() => {
+    const rounds = [3, 4, 5, 6, 7].map((length, i) => ({
+      length, guesses: [], wrong: 0, secs: i ? 0 : 10, score: i ? 0 : 1000, status: i ? "pending" : "won",
+    }));
+    const state = { mode: "daily", dayIdx: 426, round: 1, words: ["X", null, null, null, null], rounds, finished: false };
+    localStorage.setItem("worgent_date_v1", "426");
+    localStorage.setItem("worgent_state_v1", JSON.stringify(state));
+  });
+  await page.goto("/");
+  await expect(page.locator("#timer")).toHaveText(/^0:\d\d$/);
+});
+
 test("freeplay game: play, finish, share and start again", async ({ page }) => {
   await page.goto("/");
+  await page.getByRole("switch", { name: "Expert mode" }).check(); // the clock is checked below
   const response = page.waitForResponse("**/api/freeplay/words");
   // The welcome card covers the toggle on small screens, so begin first.
   await page.getByRole("button", { name: /Start today's puzzle/ }).click();
