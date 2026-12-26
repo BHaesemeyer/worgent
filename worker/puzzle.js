@@ -16,22 +16,19 @@
 
 import { ANSWERS } from "./words.js";
 
-// Words that exist in ANSWERS but should never be selected as the daily
-// or freeplay answer. They remain in the ANSWERS dictionary (and in the
-// client's VALID set) so players can still type them as guesses — the
-// game only refuses to *choose* them as the puzzle to solve.
+// Words that must never be selected as the daily or freeplay answer.
+//
+// ANSWERS is already curated to leave these out. This set is a safety net,
+// so a word that is added back to words.js by mistake still can't be picked.
+// Players can still type these as guesses: the guess dictionary is VALID in
+// public/index.html.
 //
 // Criterion: "would this be jarring or insensitive to land on as the
-// word of the day?" — covers vulgar slang, anatomical/sexual terms,
+// word of the day?" -- covers vulgar slang, anatomical/sexual terms,
 // graphic violence, sensitive medical/disease terms, drug names, and
-// weapons heavy enough to feel out of place as a daily puzzle. The
-// words are still real English so we keep them typeable; we just don't
-// inflict them on players as the answer.
+// weapons heavy enough to feel out of place as a daily puzzle.
 //
-// Out of scope for this list: slurs and clearly offensive labels for
-// people. Those are deleted entirely from ANSWERS and VALID instead of
-// left typeable, so they shouldn't appear here. If a slur shows up,
-// remove it from the wordlists rather than adding it to this set.
+// Out of scope for this list: slurs. Delete those from VALID as well.
 export const BLOCKED_ANSWERS = new Set([
   // 4-letter
   "aids", "bomb", "cock", "crap", "fart", "hump", "jerk",
@@ -46,6 +43,14 @@ export const BLOCKED_ANSWERS = new Set([
   "nipple", "nudism", "nudist", "nudity", "opiate", "orgasm",
   // 7-letter
   "asshole", "cholera", "cocaine", "dildoes", "scrotal", "topless",
+  // Risque or crude words from the old answer lists
+  "bras", "butt", "dink", "kink", "knob", "lick", "moan", "muff", "poop",
+  "scat", "sexy", "slut", "smut", "suck", "teat",
+  "booty", "bitch", "groin", "lover", "penis", "prick", "pussy", "spank",
+  "whore", "bikini", "bloody", "bugger", "erotic", "escort", "eunuch",
+  "flange", "fucked", "pissed", "sexual", "shitty", "virgin", "bestial",
+  "blowjob", "bondage", "brothel", "fucking", "goddamn", "obscene",
+  "sensual", "sucking", "vaginal",
 ]);
 
 // Themed-day overrides: each entry is 'MM-DD' -> [3, 4, 5, 6, 7] letter words.
@@ -71,6 +76,14 @@ export const HOLIDAYS = {
   "12-31": ["eve", "kiss", "toast", "cheers", "newyear"],
 };
 
+// Days whose answers were already public when the word lists changed, as
+// dayIdx -> [3, 4, 5, 6, 7] letter words. They keep the old answers so that a
+// deploy can't swap the word on someone partway through a game.
+export const PINNED_DAYS = {
+  724: ["opt", "core", "pilot", "assume", "antonym"], // 2026-12-26
+  725: ["sub", "home", "spook", "dinned", "bromide"], // 2026-12-27
+};
+
 // Linear-congruential shuffle — reproducible across runtimes.
 function seedShuffle(arr, seed) {
   const a = arr.slice();
@@ -90,14 +103,15 @@ function seedShuffle(arr, seed) {
 //
 // We filter ANSWERS[length] through BLOCKED_ANSWERS before shuffling so
 // blocked words can never be picked as the daily or freeplay answer.
-// Note: this changes the permutation length and order vs. the unfiltered
-// pool, so removing/adding a blocked entry will shift which word lands
-// on which dayIdx. That's expected.
+//
+// SHUFFLE_SEED was chosen so that no answer from the 30 days before the
+// December 2026 word list change comes up again in the 30 days after it.
+const SHUFFLE_SEED = 5;
 const _permCache = {};
 function dailyPermutation(length) {
   if (!_permCache[length]) {
     const pool = ANSWERS[length].filter((w) => !BLOCKED_ANSWERS.has(w));
-    _permCache[length] = seedShuffle(pool, length * 7919 + 31);
+    _permCache[length] = seedShuffle(pool, length * 7919 + SHUFFLE_SEED);
   }
   return _permCache[length];
 }
@@ -121,6 +135,8 @@ function holidayWord(length, dayIdx) {
 }
 
 export function dailyAnswer(length, dayIdx) {
+  const pinned = PINNED_DAYS[dayIdx];
+  if (pinned) return pinned[length - 3].toUpperCase();
   const ho = holidayWord(length, dayIdx);
   if (ho) return ho;
   const p = dailyPermutation(length);
