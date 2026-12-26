@@ -15,7 +15,10 @@
 // chosen range, caching the result for a few minutes.
 //
 // Privacy: player_id is a random id the browser makes up. No IP address,
-// user agent, or guessed words are stored.
+// user agent, or guessed words are stored. For players in the EU the browser
+// is told not to save the id, so theirs lasts for one game and is stored with
+// an "anon-" prefix: those games count, but not towards unique players.
+// Keep public/privacy.html in step with any change here.
 
 const ROUND_COUNT = 5;
 const TOTAL_PROGRESS = ROUND_COUNT * 2;
@@ -28,6 +31,9 @@ const DAY_MS = 86400000;
 const MAX_BODY_CHARS = 2000;
 const CACHE_SECS = 300;
 const RANGES = [7, 30, 90];
+// EEA countries outside the EU, where the same consent rule applies.
+const EEA_NON_EU = ["IS", "LI", "NO"];
+const PLAYERS = "count(DISTINCT CASE WHEN player_id NOT LIKE 'anon-%' THEN player_id END) AS players";
 
 const SCHEMA = `CREATE TABLE IF NOT EXISTS games (
   site TEXT NOT NULL,
@@ -71,6 +77,14 @@ function ensureSchema(db) {
 // hostname it was played on and /stats shows only its own site's games.
 function siteFor(url) {
   return url.hostname.replace(/^www\./, "");
+}
+
+// May this player's browser save an id? Not in the EU or EEA, nor when
+// Cloudflare can't tell where they are (XX) or they use Tor (T1).
+function maySaveId(request) {
+  const { country, isEUCountry } = request.cf || {};
+  if (!country || country === "XX" || country === "T1") return false;
+  return isEUCountry !== "1" && !EEA_NON_EU.includes(country);
 }
 
 function isIntBetween(n, min, max) {
@@ -128,6 +142,16 @@ export async function handleTrack(request, env, ctx) {
   const g = parseSnapshot(body);
   if (!g) return new Response(null, { status: 400 });
 
+  const saveId = maySaveId(request);
+  if (!saveId) {
+    // An id saved elsewhere (say, before travelling to the EU) must not be
+    // recorded. The reply makes the browser drop it; the next snapshot of a
+    // game started on this page then arrives with that game's own id.
+    if (body.idSaved) return Response.json({ saveId });
+    g.playerId = "anon-" + g.playerId;
+    g.session = 0;
+  }
+
   // Store after responding. A tracking failure must never reach the player.
   if (env.DB) {
     ctx.waitUntil(
@@ -138,7 +162,7 @@ export async function handleTrack(request, env, ctx) {
         .catch((e) => console.error("track failed", e))
     );
   }
-  return new Response(null, { status: 204 });
+  return Response.json({ saveId });
 }
 
 // ---- /stats ----
@@ -185,7 +209,7 @@ function perDaySql() {
   const buckets = [...Array(10).keys()].map(
     (b) => `sum(${finished} AND min(total / 1000, 9) = ${b}) AS b${b}`
   );
-  return `SELECT day_idx, count(DISTINCT player_id) AS players, count(*) AS games,
+  return `SELECT day_idx, ${PLAYERS}, count(*) AS games,
       sum(${finished}) AS finished, sum(shared) AS shared,
       sum(instr(rounds, 'forfeited') > 0) AS forfeited,
       sum(CASE WHEN ${finished} THEN total ELSE 0 END) AS score,
@@ -201,7 +225,7 @@ async function loadStats(db, site, mode, days) {
   const args = [site, mode, today - days + 1, today + 1];
   const [perDay, unique] = await db.batch([
     db.prepare(perDaySql()).bind(...args),
-    db.prepare(`SELECT count(DISTINCT player_id) AS players FROM games WHERE ${FILTER}`).bind(...args),
+    db.prepare(`SELECT ${PLAYERS} FROM games WHERE ${FILTER}`).bind(...args),
   ]);
   const rows = perDay.results;
   const totals = {};
@@ -264,11 +288,10 @@ function renderScores(t) {
   return `<section><h2>Final scores of finished games</h2><div class="cols">${cols.join("")}</div></section>`;
 }
 
-function renderDays(rows, mode) {
-  const daily = mode === "daily";
+function renderDays(rows) {
   const body = rows.map((r) =>
-    `<tr><th scope="row">${dateLabel(r.day_idx)}</th><td>${num(r.players)}</td>${daily ? "" : `<td>${num(r.games)}</td>`}<td>${num(r.finished)}</td><td>${num(r.forfeited)}</td><td>${num(r.shared)}</td><td>${avg(r.score, r.finished)}</td></tr>`);
-  return `<section><h2>By puzzle day</h2><div class="scroll"><table><thead><tr><th scope="col">Day</th><th scope="col">Players</th>${daily ? "" : '<th scope="col">Games</th>'}<th scope="col">Finished</th><th scope="col">With a forfeit</th><th scope="col">Shared</th><th scope="col">Avg score</th></tr></thead><tbody>${body.join("")}</tbody></table></div></section>`;
+    `<tr><th scope="row">${dateLabel(r.day_idx)}</th><td>${num(r.players)}</td><td>${num(r.games)}</td><td>${num(r.finished)}</td><td>${num(r.forfeited)}</td><td>${num(r.shared)}</td><td>${avg(r.score, r.finished)}</td></tr>`);
+  return `<section><h2>By puzzle day</h2><div class="scroll"><table><thead><tr><th scope="col">Day</th><th scope="col">Players</th><th scope="col">Games</th><th scope="col">Finished</th><th scope="col">With a forfeit</th><th scope="col">Shared</th><th scope="col">Avg score</th></tr></thead><tbody>${body.join("")}</tbody></table></div></section>`;
 }
 
 const CSS = `
@@ -332,14 +355,14 @@ function renderPage(mode, days, { rows, totals: t }) {
         ${tile("Used a forfeit", pct(t.forfeited, t.games), `${num(t.forfeited)} games`)}
         ${tile("Shared", pct(t.shared, t.finished), `${num(t.shared)} of ${num(t.finished)} finished`)}
         ${tile("Average score", avg(t.score, t.finished), "finished games, of 10,000")}
-      </div>${renderRounds(t)}${renderScores(t)}${renderDays(rows, mode)}`
+      </div>${renderRounds(t)}${renderScores(t)}${renderDays(rows)}`
     : "<section>No games recorded in this range yet.</section>";
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Worgent stats</title><style>${CSS}</style></head><body><main>
     <h1>Worgent stats</h1>
     <nav><div>${RANGES.map((d) => link(mode, d, `${d} days`, d === days)).join("")}</div>
     <div>${link("daily", days, "Daily", mode === "daily")}${link("freeplay", days, "Freeplay", mode === "freeplay")}</div></nav>
     ${body}
-    <p class="note">Updates every ${CACHE_SECS / 60} minutes. A player is one browser, so someone who plays on two devices counts twice.</p>
+    <p class="note">Updates every ${CACHE_SECS / 60} minutes. A player is one browser, so someone who plays on two devices counts twice. No player ID is saved in the EU, so those games count as games but not as players, and one reopened partway shows as not finished.</p>
   </main><div id="tip" hidden></div><script>${TIP_JS}</script></body></html>`;
 }
 

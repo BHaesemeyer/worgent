@@ -691,20 +691,24 @@ async function fetchFreeplayWords(){
 // the way of the game, so every failure is swallowed.
 const STORAGE_PLAYER = 'worgent_player_v1';
 const STORAGE_TRACKING_OFF = 'worgent_tracking_off_v1'; // set on /privacy
+//
+// The player id is saved only once the server says it may be, which it never
+// does for players in the EU. Until then each game uses its own id, kept in
+// memory only, so a game resumed after a reload is no longer tracked.
 let trackPending = false;
-function getPlayerId(){
-  let id = localStorage.getItem(STORAGE_PLAYER);
-  if (!id){
-    id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
-      b => b.toString(16).padStart(2, '0')).join('');
-    localStorage.setItem(STORAGE_PLAYER, id);
-  }
-  return id;
+const pageGameIds = {};
+function gameKey(){ return state.mode + ':' + (state.sessionId || state.dayIdx); }
+function newGameId(){
+  pageGameIds[gameKey()] = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    b => b.toString(16).padStart(2, '0')).join('');
 }
 function trackGame(shared){
   try {
     trackPending = false;
     if (localStorage.getItem(STORAGE_TRACKING_OFF)) return;
+    const savedId = localStorage.getItem(STORAGE_PLAYER);
+    const playerId = savedId || pageGameIds[gameKey()];
+    if (!playerId) return;
     const rounds = [];
     for (const r of state.rounds){
       const started = r.status === 'pending';
@@ -718,9 +722,16 @@ function trackGame(shared){
       keepalive: true, // let it finish if the page is closing
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        playerId: getPlayerId(), mode: state.mode, dayIdx: state.dayIdx,
+        playerId, idSaved: !!savedId, mode: state.mode, dayIdx: state.dayIdx,
         session: state.sessionId || 0, rounds, shared: !!shared,
       }),
+    }).then(async (res) => {
+      if (!res.ok) return;
+      const { saveId } = await res.json();
+      if (!saveId) localStorage.removeItem(STORAGE_PLAYER);
+      else if (!localStorage.getItem(STORAGE_PLAYER) && !localStorage.getItem(STORAGE_TRACKING_OFF)){
+        localStorage.setItem(STORAGE_PLAYER, playerId);
+      }
     }).catch(() => {});
   } catch(e){}
 }
@@ -1474,6 +1485,7 @@ function showWelcome(){
     // Reset the timer baseline so the elapsed counter starts fresh from this click
     roundStartMs = 0;
     state.rounds[state.round].secs = 0;
+    newGameId();
     startTimer();
   });
 }
@@ -1753,6 +1765,7 @@ async function startNewFreeplay(){
   // freshState is async — it fetches a fresh set of freeplay words
   // from the server before returning.
   state = await freshState('freeplay');
+  newGameId(); // the Welcome card, which also does this, may be skipped
   saveState();
   inputLocked = false;
   currentGuess = '';

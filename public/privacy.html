@@ -24,7 +24,7 @@
   <p>Worgent has no accounts and never asks for your name or email. It does count how games go, so we can see how many people play and which rounds are too hard.</p>
 
   <h2>What we record</h2>
-  <p>When you start a game, your browser makes up a random player ID. As you play, it sends us that ID along with:</p>
+  <p>When you start a game, your browser makes up a random ID. As you play, it sends us that ID along with:</p>
   <ul>
     <li>the puzzle day, and whether it was Daily or Freeplay</li>
     <li>the rounds you reached, and whether you solved or forfeited them</li>
@@ -33,14 +33,18 @@
   </ul>
   <p>These records don't include your name, your IP address or the words you guessed. We don't use them for advertising or sell them. They have no fixed deletion date, so we can compare results over time.</p>
 
+  <h2>If you're in the EU</h2>
+  <p>In the EU, Iceland, Liechtenstein and Norway, we don't save an ID in your browser. Each game gets its own ID, which is forgotten when you close or reload the page, so we can't link your games to each other. Everywhere else, the ID is saved as your player ID so we can count how many people play.</p>
+  <p>Cloudflare works out your country from your IP address. We don't record the country, only that a game has no player ID.</p>
+
   <h2>What stays in your browser</h2>
-  <p>Your browser's storage holds the player ID, your game in progress, your stats and your settings. Clearing this site's data in your browser removes all of it, including your streak.</p>
+  <p>Your browser's storage holds your player ID if you have one, your game in progress, your stats and your settings. Clearing this site's data in your browser removes all of it, including your streak.</p>
 
   <h2>Who handles the data</h2>
   <p>Worgent runs on Cloudflare, which hosts the site and stores the game records. Like any web host, Cloudflare processes your IP address to deliver the page. See <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare's privacy policy</a>.</p>
 
   <h2>Your choice</h2>
-  <p>You can turn game counting off in this browser. The game works the same either way. Turning it off also deletes your player ID here. Games already recorded stay in our totals.</p>
+  <p>You can turn game counting off in this browser. The game works the same either way. Turning it off also deletes any player ID saved here. Games already recorded stay in our totals.</p>
   <label class="choice"><input type="checkbox" id="count"><span id="count-label">Count my games in Worgent's stats</span></label>
   <p id="status" role="status"></p>
 
@@ -67,7 +71,7 @@ box.addEventListener('change', () => {
       localStorage.setItem(STORAGE_TRACKING_OFF, '1');
       localStorage.removeItem(STORAGE_PLAYER);
     }
-    status.textContent = box.checked ? 'Saved. Your games will be counted.' : 'Saved. Your games will not be counted.';
+    status.textContent = box.checked ? 'Saved. Counting starts with your next game.' : 'Saved. Your games will not be counted.';
   } catch(e){
     box.checked = !box.checked;
     status.textContent = 'That could not be saved in this browser.';
