@@ -509,7 +509,7 @@
     <button id="rulesbtn" aria-label="How to play" title="How to play">?</button>
     <button id="statsbtn" aria-label="View stats" title="Stats">📊</button>
     <h1 class="logo">Worgent</h1>
-    <p class="tagline">five words · one day · one shot <span style="opacity:.4;font-size:9px">v1.26</span></p>
+    <p class="tagline">five words · one day · one shot <span style="opacity:.4;font-size:9px">v1.27</span></p>
     <div class="mode-toggle" role="tablist" aria-label="Game mode">
       <button class="mode-pill active" id="mode-daily" role="tab" aria-selected="true">Daily</button>
       <button class="mode-pill" id="mode-freeplay" role="tab" aria-selected="false">Freeplay</button>
@@ -627,6 +627,7 @@ const STORAGE_KEY_FREEPLAY = 'worgent_freeplay_state_v1';
 const STORAGE_DATE = 'worgent_date_v1';
 const STORAGE_HISTORY = 'worgent_history_v1';
 const STORAGE_MODE = 'worgent_mode_v1';
+const STORAGE_PLAYER = 'worgent_player_v1';
 // EPOCH and todayDayIndex use UTC midnights so the dayIdx math is
 // timezone- and DST-independent. The server (worker/puzzle.js) maps
 // dayIdx -> 'MM-DD' via Date.UTC(2025,0,1) + dayIdx*86400000, so the
@@ -677,6 +678,51 @@ async function fetchReveal(dayIdx, roundIndex){
 async function fetchFreeplayWords(){
   const data = await postJson('/api/freeplay/words');
   return data.words;
+}
+
+// --- Usage tracking ----------------------------------------------------
+// Sends a snapshot of the current game to /api/track (worker/stats.js) when
+// a round starts, when the last round ends, when the result is shared, and
+// when the page is hidden with a round result not sent yet. The player id
+// is random and says nothing about the person. Tracking must never get in
+// the way of the game, so every failure is swallowed.
+let trackPending = false;
+function getPlayerId(){
+  let id = localStorage.getItem(STORAGE_PLAYER);
+  if (!id){
+    id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      b => b.toString(16).padStart(2, '0')).join('');
+    localStorage.setItem(STORAGE_PLAYER, id);
+  }
+  return id;
+}
+function trackGame(shared){
+  try {
+    trackPending = false;
+    const rounds = [];
+    for (const r of state.rounds){
+      const started = r.status === 'pending';
+      // 'timeout' only exists in very old saves; it also scored 0.
+      const status = started ? 'started' : r.status === 'timeout' ? 'forfeited' : r.status;
+      rounds.push([status, r.secs, r.guesses.length, r.score]);
+      if (started) break;
+    }
+    fetch('/api/track', {
+      method: 'POST',
+      keepalive: true, // let it finish if the page is closing
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        playerId: getPlayerId(), mode: state.mode, dayIdx: state.dayIdx,
+        session: state.sessionId || 0, rounds, shared: !!shared,
+      }),
+    }).catch(() => {});
+  } catch(e){}
+}
+// A round just ended. The next round's start reports it, unless this was the
+// last round or the player leaves first (see bindVisibilityHandlers).
+function trackRoundEnd(){
+  trackPending = true;
+  if (state.rounds.every(r => r.status !== 'pending')) trackGame();
 }
 
 let state = null;
@@ -1036,6 +1082,7 @@ function startTimer(){
   }
   updateTimer();
   timerInterval = setInterval(updateTimer, 250);
+  trackGame();
 }
 function stopTimer(){ clearInterval(timerInterval); timerInterval = null; }
 function updateTimer(){
@@ -1161,6 +1208,7 @@ async function doForfeit(){
   r.guessScore = 0;
   r.score = 0;
   saveState();
+  trackRoundEnd();
 
   // Show the flag row on the board so the brief pause before the
   // round-complete card looks intentional rather than blank.
@@ -1303,6 +1351,7 @@ async function submitGuess(word){
       // For freeplay, it was set from state.words.
       announce('Correct! ' + (answer || word));
       saveState();
+      trackRoundEnd();
       setTimeout(() => showRoundComplete(), 800);
     } else {
       announce('Guess ' + word + ' — ' + marks.join(', '));
@@ -1540,21 +1589,27 @@ function buildShareText(total){
 
 async function doShare(total){
   const text = buildShareText(total);
+  let cancelled = false;
   try {
     if (navigator.share){
       // The URL is already included in `text`; passing it separately caused
       // it to appear twice on platforms that render both fields.
       await navigator.share({ text, title: 'Worgent' });
+      trackGame(true);
       return;
     }
-  } catch(e){}
+  } catch(e){
+    // Closing the share sheet still copies below, but isn't a share.
+    cancelled = e.name === 'AbortError';
+  }
   try {
     await navigator.clipboard.writeText(text);
     toast('Copied!');
+    if (!cancelled) trackGame(true);
   } catch(e){
     const ta = document.createElement('textarea');
     ta.value = text; document.body.appendChild(ta); ta.select();
-    try { document.execCommand('copy'); toast('Copied!'); } catch(e2){ toast('Copy failed'); }
+    try { document.execCommand('copy'); toast('Copied!'); if (!cancelled) trackGame(true); } catch(e2){ toast('Copy failed'); }
     document.body.removeChild(ta);
   }
 }
@@ -1836,7 +1891,10 @@ function bindPhysicalKeyboard(){
 function bindVisibilityHandlers(){
   window.addEventListener('beforeunload', () => { try { saveState(); } catch(e){} });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') { try { saveState(); } catch(e){} }
+    if (document.visibilityState === 'hidden') {
+      try { saveState(); } catch(e){}
+      if (trackPending) trackGame();
+    }
   });
 }
 

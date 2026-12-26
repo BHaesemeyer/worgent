@@ -24,6 +24,9 @@
 //                    anti-cheat for freeplay since there's no shared
 //                    leaderboard to protect.
 //
+//   POST /api/track  usage tracking (see worker/stats.js)
+//   GET  /stats      private dashboard (see worker/stats.js)
+//
 // The client computes its own dayIdx (days since the 2025-01-01 local
 // epoch) and sends it to us. We don't validate the dayIdx range -- there's
 // no leaderboard yet that depends on date integrity. If/when one ships,
@@ -31,6 +34,7 @@
 
 import { dailyAnswer, randomAnswer } from "./puzzle.js";
 import { evaluateGuess } from "./eval.js";
+import { handleStats, handleTrack } from "./stats.js";
 
 const ROUND_LENGTHS = [3, 4, 5, 6, 7];
 
@@ -118,6 +122,8 @@ export default {
     if (path === "/api/guess") return handleGuess(request);
     if (path === "/api/reveal") return handleReveal(request);
     if (path === "/api/freeplay/words") return handleFreeplayWords(request);
+    if (path === "/api/track") return handleTrack(request, env, ctx);
+    if (path === "/stats") return handleStats(request, env, ctx);
 
     if (path.startsWith("/api/")) {
       return errorResponse("not found", 404);
