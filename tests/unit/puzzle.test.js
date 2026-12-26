@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BLOCKED_ANSWERS, HOLIDAYS, dailyAnswer, randomAnswer } from "../../worker/puzzle.js";
+import { BLOCKED_ANSWERS, HOLIDAYS, PINNED_DAYS, dailyAnswer, randomAnswer } from "../../worker/puzzle.js";
 import { ANSWERS } from "../../worker/words.js";
 
 const LENGTHS = [3, 4, 5, 6, 7];
@@ -11,6 +11,20 @@ test("every answer in the word lists has the right length and only letters", () 
   for (const length of LENGTHS) {
     const bad = ANSWERS[length].filter((w) => !new RegExp(`^[a-z]{${length}}$`).test(w));
     assert.deepEqual(bad, [], `${length}-letter list`);
+  }
+});
+
+test("the word lists have no duplicates or blocked words", () => {
+  for (const length of LENGTHS) {
+    assert.equal(new Set(ANSWERS[length]).size, ANSWERS[length].length, `${length}-letter list`);
+    assert.deepEqual(ANSWERS[length].filter((w) => BLOCKED_ANSWERS.has(w)), []);
+  }
+});
+
+test("pinned days keep their original answers", () => {
+  for (const [day, words] of Object.entries(PINNED_DAYS)) {
+    const answers = LENGTHS.map((length) => dailyAnswer(length, Number(day)));
+    assert.deepEqual(answers, words.map((w) => w.toUpperCase()));
   }
 });
 
@@ -29,7 +43,7 @@ test("daily words don't repeat until the list runs out", () => {
     const pool = ANSWERS[length].filter((w) => !BLOCKED_ANSWERS.has(w));
     const words = [];
     for (let day = 0; day < pool.length; day++) {
-      if (!HOLIDAYS[dateKey(day)]) words.push(dailyAnswer(length, day));
+      if (!HOLIDAYS[dateKey(day)] && !PINNED_DAYS[day]) words.push(dailyAnswer(length, day));
     }
     assert.equal(new Set(words).size, words.length, `${length}-letter words repeat early`);
   }
